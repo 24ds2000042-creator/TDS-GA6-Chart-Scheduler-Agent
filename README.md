@@ -1,23 +1,33 @@
-# GA6 Autonomous Cloud Agent ("The Chart Without a CSV")
+# Autonomous Cloud Watcher for GA6 ("The Chart Without a CSV")
 
-A beginner-friendly, cloud-hosted AI agent that runs on **GitHub Actions** to monitor GA6 Question 2 while you sleep—even when your laptop is completely switched off.
+A beginner-friendly, cloud-hosted AI agent built on **GitHub Actions** and **Playwright** that monitors GA6 while you sleep—even when your laptop is completely shut down.
 
-> **Privacy & Safety Note:**
-> * **Never upload secrets or personal data:** Do **not** commit `storage_state.json`, `storage_state.b64.txt`, your GitHub Personal Access Token (`GH_PAT`), your API key (`OPENAI_API_KEY`), or your personal `GA6_URL` (which contains your student email and `quizSign` token) to any repository. Store them **only** in **GitHub Repository Secrets**.
-> * **Built-in leak & log protection:** `chart_watcher.py` automatically registers the dynamic chart URL with GitHub Actions' `::add-mask::` filter before navigating (so your email and `quizSign` token are redacted as `***` even if an error occurs) and scans `report.json`, `README.md`, and `extract.txt` before pushing to abort if any sensitive pattern is detected.
-> * **Private vs. Public Agent Repo (Actions Minutes):**
->   * Free **Private** repos get **2,000 Actions minutes/month** (~33 hours of continuous polling).
->   * **Public** repos get **unlimited free Actions minutes**. Your 5 GitHub Secrets remain encrypted and hidden even in a public repo, and `::add-mask::` hides the dynamic chart link in logs. If you use a Public agent repo for unlimited minutes, make sure you never commit any credential files, and switch it back to **Private** (or delete the logs) once you score `1/1`.
-> * **Delete local cookie files immediately:** Once you paste the Base64 session string into GitHub Secrets, delete `storage_state.json` and `storage_state.b64.txt` from your laptop.
-> * **Revoke your token when done:** After you receive `Best score: 1`, delete the Personal Access Token from your GitHub Developer Settings.
-> * **Use at your own risk:** This template is shared for educational purposes. You are responsible for verifying your own submission and following course guidelines.
+---
+
+## Privacy & Safety Notice (Read First)
+
+Before setting up this project, follow these rules to keep your student account and API keys safe:
+
+1. **Keep your output repo separate:** Create a dedicated public repository (e.g., `ga6-chart-output`) strictly for the final graded files (`report.json`, `README.md`, `extract.txt`). Never store session files or debug dumps there.
+2. **Never commit session files or keys:** Do **not** upload `storage_state.json`, `storage_state.b64.txt`, your GA6 URL, or any API tokens into any repository. Always store credentials inside **Settings → Secrets and variables → Actions**.
+3. **Runtime URL masking:** The watcher uses GitHub Actions' `::add-mask::` command to redact dynamic chart links (which contain your student email and `quizSign` token) from workflow logs if a network timeout or error traceback occurs.
+4. **Clean up after scoring `1/1`:** Once GA6 records `Best score: 1`, switch your watcher repository to **Private** (or delete the workflow run logs from the **Actions** tab) and revoke your temporary GitHub Personal Access Token.
+
+---
+
+## Recent Reliability & Safety Upgrades
+
+* **False-Positive Window Guard:** Verifies that a valid chart link (`Open your chart`) actually exists before attempting extraction, automatically reloading the GA6 page if a transient `"Loading..."` glitch occurs.
+* **Dynamic Token Redaction:** Registers scraped chart URLs with `::add-mask::` prior to browser navigation so sensitive query strings are masked as `***` in public logs.
+* **Crash Notification Support:** Fails loudly on unexpected exit codes (while keeping exit code `0` for completion and `42` for normal 5-hour handoffs) so GitHub sends an email alert if anything breaks.
+* **Zero-Quota Public Runner Option:** Supports running in a clean public repository so continuous polling uses unlimited free GitHub Actions minutes instead of exhausting the 2,000-minute/month private-repo limit.
 
 ---
 
 ## How It Works
-1. **Agent repo (e.g., `my-ga6-agent`):** Runs a headless Chromium browser in the cloud, checks GA6 every 25 seconds, and automatically chains a new 5-hour run if the chart window hasn't opened yet.
-2. **Public report repo (e.g., `my-ga6-report`):** Receives only the sanitized `report.json`, `README.md`, and `extract.txt` in a single atomic commit.
-3. **Auto-submit:** Grabs the exact commit permalink (`https://github.com/<user>/<repo>/blob/<sha>/report.json`), pastes it into GA6, clicks **Submit and grade**, and stops once `Best score: 1` is achieved.
+
+* **Watcher Repository (`ga6-chart-watcher`):** Runs `chart_watcher.py` inside GitHub Actions, clicks **Refresh status** every 25 seconds, and automatically chains a new 5-hour run before GitHub's 6-hour job timeout.
+* **Output Repository (`ga6-chart-output`):** Receives a single sanitized commit containing `report.json`, `README.md`, and `extract.txt`, then submits the exact commit permalink to GA6 until `Best score: 1` is recorded.
 
 ---
 
@@ -25,7 +35,7 @@ A beginner-friendly, cloud-hosted AI agent that runs on **GitHub Actions** to mo
 
 1. A **GitHub account**.
 2. An **AI Pipe** or **OpenAI API key**.
-3. **`uv`** installed on your laptop (used once to export your GA6 login session):
+3. **`uv`** installed on your laptop (needed once to export your GA6 login session):
    * **Windows (PowerShell):**
      ```powershell
      powershell -ExecutionPolicy ByPass -c "irm https://astral.sh/uv/install.ps1 | iex"
@@ -37,64 +47,102 @@ A beginner-friendly, cloud-hosted AI agent that runs on **GitHub Actions** to mo
 
 ---
 
-## Step-by-Step Setup
+## Step 1: Create Two GitHub Repositories
 
-### Step 1: Create Two GitHub Repositories
-1. Create a **Public** repository for your final report (e.g., `my-ga6-report`) and check **Add a README file**.
-2. Create a second repository for your agent (e.g., `my-ga6-agent`) and check **Add a README file**.
-   * Choose **Public** if you want **unlimited free GitHub Actions minutes** (recommended for multi-day waiting; your Secrets stay encrypted and hidden).
-   * Choose **Private** if you only plan to run it during night hours (free accounts get 2,000 private minutes/month).
+1. **Create the Public Output Repository:**
+   * Go to [github.com/new](https://github.com/new).
+   * Name it `ga6-chart-output`, set visibility to **Public** (required so the GA6 grader can read `report.json`), check **Add a README file**, and click **Create repository**.
+2. **Create the Watcher Repository:**
+   * Go to [github.com/new](https://github.com/new) again and name it `ga6-chart-watcher`, check **Add a README file**, and click **Create repository**.
+   * **Visibility Tip (Important):** Free GitHub accounts include **2,000 Actions minutes/month** for **Private** repositories (~33 hours of continuous polling), whereas **Public** repositories receive **unlimited free Actions minutes**. Because all credentials live in encrypted GitHub Secrets and dynamic URLs are masked, setting `ga6-chart-watcher` to **Public** prevents your workflow from being blocked mid-night—just ensure you never commit any session files into it.
 
-### Step 2: Generate a GitHub Personal Access Token
-1. Go to GitHub **Settings** → **Developer settings** → **Personal access tokens** → **Tokens (classic)** → **Generate new token (classic)**.
-2. Set **Note** to `ga6-agent`, **Expiration** to `7 days` (or `30 days`), and check **`repo`** and **`workflow`**.
-3. Click **Generate token** and copy the `ghp_...` token temporarily.
+---
 
-### Step 3: Export Your GA6 Login Session (One-Time)
-Cloud servers are blocked by Google's 2FA/CAPTCHA, so you log in once on your laptop and export your cookies.
+## Step 2: Create a GitHub Personal Access Token
 
-1. Download `capture_login.py` from this repo into a temporary folder.
-2. Open `capture_login.py`, replace `PASTE_YOUR_GA6_URL_HERE` with your actual GA6 page URL, and save.
-3. Run in PowerShell / Terminal:
+Your agent needs a token to push `report.json` to your output repository and re-trigger its own 5-hour schedule.
+
+1. Click your GitHub profile picture (top-right) → **Settings**.
+2. Scroll to the bottom of the left sidebar → **Developer settings**.
+3. Click **Personal access tokens** → **Tokens (classic)** → **Generate new token (classic)**.
+4. Set **Note** to `ga6-watcher`, set **Expiration** to `7 days`, and check both **`repo`** and **`workflow`**.
+5. Click **Generate token** and copy the `ghp_...` string immediately.
+
+---
+
+## Step 3: Export Your GA6 Login Session (One-Time Local Step)
+
+Cloud servers cannot complete Google SSO/2FA interactively. You will log in once on your computer and export your browser session state as a Base64 string.
+
+1. Create a temporary folder on your computer and place `capture_login.py` inside it.
+2. Open `capture_login.py` and replace `PASTE_YOUR_GA6_URL_HERE` with your actual GA6 assignment page URL.
+3. Run the following commands in your terminal inside that folder:
    ```bash
    uv run --with playwright playwright install chromium
    uv run capture_login.py
    ```
-4. Sign into GA6 in the Chrome window that opens until **Question 2 ("The chart without a CSV")** is visible.
-5. Return to your terminal and press **Enter**. This creates `storage_state.b64.txt`.
+4. Sign in with your IITM Google account in the browser window that opens until **Question 2 ("The chart without a CSV")** is visible, then return to your terminal and press **Enter**.
+5. Copy the entire single-line Base64 string inside `storage_state.b64.txt`.
 
-### Step 4: Add the 5 Secrets to Your Agent Repo
-In your agent repo (`my-ga6-agent`), go to **Settings → Secrets and variables → Actions → New repository secret** and add:
+---
 
-| Secret Name | Value |
+## Step 4: Add the 5 Secrets to `ga6-chart-watcher`
+
+1. Open your **`ga6-chart-watcher`** repository on GitHub.
+2. Go to **Settings** → **Secrets and variables** → **Actions** → **New repository secret**.
+3. Add these **5 secrets** using the exact names below:
+
+| Secret Name | Value to Paste |
 |---|---|
-| `GA6_STORAGE_STATE` | Entire Base64 text from `storage_state.b64.txt` |
+| `GA6_STORAGE_STATE` | The entire Base64 text from `storage_state.b64.txt` |
 | `GA6_URL` | Your full GA6 assignment page URL |
 | `OPENAI_API_KEY` | Your AI Pipe or OpenAI API key |
 | `GH_PAT` | The `ghp_...` token from Step 2 |
-| `PUBLIC_REPO` | `YOUR_GITHUB_USERNAME/my-ga6-report` (no `https://github.com/`) |
+| `PUBLIC_REPO` | `<YOUR_GITHUB_USERNAME>/ga6-chart-output` (without `https://github.com/`) |
 
-> **Security reminder:** Delete `storage_state.json` and `storage_state.b64.txt` from your laptop immediately after saving the secrets.
+4. **Delete** `storage_state.json` and `storage_state.b64.txt` from your computer once saved.
 
-### Step 5: Add the Code to Your Agent Repo
-1. Copy `chart_watcher.py` and `.gitignore` into the root of your agent repo.
-2. Copy `.github/workflows/ga6_scheduler.yml` into `.github/workflows/ga6_scheduler.yml` in your agent repo.
-3. Commit all files to `main`.
+---
 
-### Step 6: Start & Verify Before Sleeping
-1. Open the **Actions** tab in your agent repo → click **GA6 Chart Scheduler** in the left sidebar.
-2. Click **Run workflow** → green **Run workflow** button.
-3. Wait ~10 seconds, refresh, click the running job → **watch** → expand **Run chart watcher**.
-4. Confirm you see:
+## Step 5: Add the Watcher Code and Workflow
+
+Upload or create these files in your **`ga6-chart-watcher`** repository:
+
+1. **`chart_watcher.py`** — The main polling, multi-layer chart extraction, sanitization, and submission script.
+2. **`.github/workflows/ga6_scheduler.yml`** — The GitHub Actions workflow with unbuffered live logs (`PYTHONUNBUFFERED: "1"`), automatic 5-hour re-dispatching (exit code `42`), and loud failure reporting for unexpected crashes.
+3. **`.gitignore`** — Prevents accidental commits of local session or debug files.
+
+---
+
+## Step 6: Enable Crash Email Alerts & Watch Your Repository
+
+So you do not have to manually check logs to spot an error:
+
+1. **Enable GitHub Actions Failure Emails:**
+   * Go to GitHub **Settings** (profile menu) → **Notifications** → scroll to **Actions**.
+   * Set **Notify me** to check **Email** and **Only notify for failed workflows**, then click **Save**.
+2. **Watch Your Repository:**
+   * Open your **`ga6-chart-watcher`** repository home page, click the **Watch** button in the top-right corner, and select **All Activity** (the button will update to **Unwatch**). GitHub only sends workflow failure emails for repositories you are actively watching.
+
+---
+
+## Step 7: Start the Watcher & Verify
+
+1. Open the **Actions** tab in **`ga6-chart-watcher`**.
+2. Click **GA6 Chart Scheduler** in the left sidebar.
+3. Click **Run workflow** → green **Run workflow** button.
+4. Open the running job → **watch** → **Run chart watcher**. Within ~1 minute, you should see:
    ```text
-   [HH:MM:SS] Closed. Sleeping 25s...
+   [11:12:55] Closed. Sleeping 25s...
+   [11:13:22] Closed. Sleeping 25s...
    ```
-   Once you see this printing every 25 seconds, your login session is working and you can shut down your laptop.
+
+Once those lines appear, your login session and polling loop are verified and you can safely shut down your laptop.
 
 ---
 
 ## Troubleshooting
 
-* **"Run workflow" button is missing:** Your `ga6_scheduler.yml` has a YAML indentation error. Re-copy the exact `.github/workflows/ga6_scheduler.yml` from this repo.
-* **Logs say `ERROR: Session expired`:** Re-run `capture_login.py` on your laptop and update the `GA6_STORAGE_STATE` secret.
-* **Running out of GitHub Actions minutes (Private repo):** Cancel the running workflow, verify no secret files were ever committed, switch your agent repo to **Public** (Settings → Danger Zone → Change visibility) for unlimited free minutes, and restart the workflow.
+* **"Run workflow" button is missing:** Check `.github/workflows/ga6_scheduler.yml` for YAML indentation errors (spaces only, no tabs).
+* **`ERROR: Session expired` in logs:** Re-run `capture_login.py` locally and update the `GA6_STORAGE_STATE` secret.
+* **Actions usage blocked at 2,000 minutes:** Your watcher repository is set to Private and exhausted the monthly free tier. Confirm no secrets were ever committed to files, switch the repository visibility to **Public** under **Settings → Danger Zone**, and restart the workflow.
