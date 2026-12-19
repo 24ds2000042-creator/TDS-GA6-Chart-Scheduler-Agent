@@ -69,7 +69,7 @@ def validate_payload(data: dict) -> tuple[bool, str]:
     ):
         return False, f"Invalid assignment: {assignment}"
     values = data.get("values")
-    if not isinstance(values, dict) or len(values) < 2:
+    if not isinstance(values, dict) or len(values) < 12:
         return False, "Missing or insufficient values"
     for k, v in values.items():
         if not re.fullmatch(r"D\d+", str(k)):
@@ -558,6 +558,49 @@ def push_to_public_repo(report: dict) -> str:
     return f"https://github.com/{PUBLIC_REPO}/blob/{sha}/report.json"
 
 
+def click_all_dates_and_extract(page) -> dict | None:
+    """Select every Week option and click every Dxx button to read exact whole-dollar values."""
+    body_text = page.inner_text("body")
+    m_id = re.search(r"Assignment(?:\s*ID)?\s*[:#\-]\s*([A-Za-z0-9]{16,})", body_text, re.I)
+    if not m_id:
+        return None
+    assignment_id = m_id.group(1).strip()
+
+    values: dict[str, int] = {}
+
+    def scrape_current_week():
+        buttons = page.get_by_role("button", name=re.compile(r"^D\d{2}$"))
+        for i in range(buttons.count()):
+            btn = buttons.nth(i)
+            label = btn.inner_text().strip()
+            if not re.fullmatch(r"D\d{2}", label):
+                continue
+            try:
+                btn.click()
+                page.wait_for_timeout(200)
+                txt = page.inner_text("body")
+                m_val = re.search(rf"\b{label}\b[^\d]{{1,20}}(\d[\d,]*)", txt)
+                if m_val:
+                    values[label] = int(m_val.group(1).replace(",", ""))
+            except Exception:
+                pass
+
+    select = page.locator("select").first
+    if select.count() > 0:
+        options = select.locator("option")
+        for i in range(options.count()):
+            val = options.nth(i).get_attribute("value") or options.nth(i).inner_text().strip()
+            select.select_option(val)
+            page.wait_for_timeout(300)
+            scrape_current_week()
+    else:
+        scrape_current_week()
+
+    if len(values) >= 12:
+        return normalize_report({"assignment": assignment_id, "values": values})
+    return None
+
+
 def main():
     start = time.time()
     state_path = restore_session()
@@ -625,6 +668,7 @@ def main():
             chart_page = context.new_page()
             network_payloads = []
             screenshot_b64 = None
+            clicked_report = None
 
             def on_response(resp):
                 try:
@@ -643,6 +687,7 @@ def main():
             try:
                 chart_page.goto(chart_url, wait_until="networkidle")
                 chart_page.wait_for_timeout(2000)
+                clicked_report = click_all_dates_and_extract(chart_page)
                 png_bytes = chart_page.screenshot(full_page=True)
                 screenshot_b64 = base64.b64encode(png_bytes).decode("ascii")
                 bundle = {
@@ -659,12 +704,18 @@ def main():
                     chart_page.close()
 
             try:
-                report = None if skip_deterministic else deterministic_extract(bundle)
-                used_deterministic = report is not None
-                if used_deterministic:
-                    print(f"Extracted deterministically ({len(report['values'])} dates, 0 LLM calls).")
+                if clicked_report is not None:
+                    report = clicked_report
+                    used_deterministic = True
+                    print(f"Extracted via button clicks ({len(report['values'])} dates, 0 LLM calls).")
                 else:
-                    report = llm_extract_with_fallbacks(bundle, screenshot_b64)
+                    report = None if skip_deterministic else deterministic_extract(bundle)
+                    used_deterministic = report is not None
+                    if used_deterministic:
+                        print(f"Extracted deterministically ({len(report['values'])} dates, 0 LLM calls).")
+                    else:
+                        report = llm_extract_with_fallbacks(bundle, screenshot_b64)
+
                 ok, msg = validate_payload(report)
             except Exception as exc:
                 err_code = getattr(exc, "status_code", "")
@@ -683,8 +734,8 @@ def main():
                     print("Deterministic payload already submitted without 1/1; switching to multimodal LLM fallback.")
                     skip_deterministic = True
                 else:
-                    print("Identical payload already submitted in this window; waiting 15s before re-checking.")
-                    time.sleep(15)
+                    print("Identical payload already submitted in this window; waiting 60s before re-checking.")
+                    time.sleep(60)
                 continue
 
             permalink = push_to_public_repo(report)
